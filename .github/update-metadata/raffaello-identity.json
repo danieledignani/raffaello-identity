@@ -1,18 +1,18 @@
 {
   "name": "Raffaello Identity",
-  "version": "1.8.8",
-  "download_url": "https://github.com/danieledignani/raffaello-identity/releases/download/1.8.8/raffaello-identity.zip",
+  "version": "1.8.9",
+  "download_url": "https://github.com/danieledignani/raffaello-identity/releases/download/1.8.9/raffaello-identity.zip",
   "homepage": "https://raffaellolibri.it",
   "requires": "5.8",
   "tested": "7.1",
   "requires_php": "7.4",
-  "last_updated": "2026-12-28 14:50:30",
+  "last_updated": "2026-12-28 23:02:24",
   "upgrade_notice": "Aggiornamento automatico da GitHub",
   "author": "Gruppo Raffaello",
   "author_homepage": "https://github.com/danieledignani",
   "sections": {
     "description": "Integrazione OIDC con GruppoRaffaello.Identity — login, profilo utente, ruoli e scope/claim configurabili.",
     "installation": "Carica il plugin tramite il pannello 'Plugin > Aggiungi nuovo' o scompatta nella cartella wp-content/plugins/",
-    "changelog": "<li>fix: campi di Identity in sola lettura anche al salvataggio e contenuti riservati con la stessa regola in tutto il sito (1.8.8)</li>\n<li>Update JSON to version 1.8.7</li>"
+    "changelog": "<li>fix: errori di accesso spiegati all'utente in italiano, senza codici né dettagli tecnici, che restano nel log (1.8.9)</li>\n<li>Update JSON to version 1.8.8</li>"
   }
 }
