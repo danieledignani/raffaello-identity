@@ -4,7 +4,7 @@ Tags: oidc, openid-connect, identity, sso, login
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8.5
+Stable tag: 1.8.6
 License: GPLv2 or later
 
 Integrazione OIDC con GruppoRaffaello.Identity — login, profilo utente, ruoli e claim configurabili.
@@ -85,6 +85,12 @@ Esempio pagina login:
 * `ri_user_synced` (action) — Chiamato dopo la sincronizzazione dell'utente. Parametri: `$user_id`, `$userinfo`, `$tokens`
 
 == Changelog ==
+
+= 1.8.6 =
+* "Dettagli account" controlla che su Identity ci sia lo stesso utente del sito: su un computer condiviso la sessione di chi non è uscito viene chiusa invece di restare a chi è entrato dopo.
+* L'email di fatturazione WooCommerce scelta dal cliente non viene più sostituita al login; segue l'email dell'account solo quando è vuota o le è uguale.
+* Il client secret definito in `wp-config.php` non compare più nella pagina delle impostazioni e non viene più copiato nel database quando si salva; una copia già salvata viene tolta al primo salvataggio.
+* Impostazioni: la descrizione di "Ricontrollo sessione" dice cosa chiude davvero la sessione. Il logout fatto su Identity non la chiude.
 
 = 1.8.5 =
 * Accesso conforme a OpenID Connect: ogni richiesta usa PKCE (S256) e un nonce, quindi un codice di accesso vale solo nel browser che lo ha chiesto; l'`id_token` viene controllato (issuer, client, scadenza, nonce) e deve riguardare lo stesso utente del profilo. Con questa versione su Identity si può rendere PKCE obbligatorio per il client del sito.

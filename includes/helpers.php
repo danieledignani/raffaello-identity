@@ -33,8 +33,8 @@ function ri_get_options(): array {
         'email_linking'     => true,
         'support_contact'   => '',
         // Sessione OIDC
-        // Ogni quanti secondi rivalidare la sessione forzando un refresh (propaga a WP il
-        // logout fatto su Identity). Timeout (s) delle chiamate di refresh.
+        // Ogni quanti secondi rivalidare la sessione forzando un refresh (chiude quella di un
+        // account che non può più accedere). Timeout (s) delle chiamate di refresh.
         'session_recheck_seconds' => 300,
         'refresh_timeout_seconds' => 10,
         'profile_page_id'   => 0,

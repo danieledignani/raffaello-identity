@@ -134,7 +134,8 @@ class Admin {
         // Connessione OIDC
         $options['issuer'] = esc_url_raw(trim($_POST['ri_issuer'] ?? ''));
         $options['client_id'] = sanitize_text_field($_POST['ri_client_id'] ?? '');
-        $options['client_secret'] = sanitize_text_field($_POST['ri_client_secret'] ?? '');
+        // The secret of wp-config.php stays there: a copy saved by an earlier version goes away too.
+        $options['client_secret'] = defined('RI_CLIENT_SECRET') ? '' : sanitize_text_field($_POST['ri_client_secret'] ?? '');
         $options['scopes'] = sanitize_text_field($_POST['ri_scopes'] ?? '');
 
         // Redirect

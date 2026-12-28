@@ -74,7 +74,7 @@ function ri_locked_notice(string $option_key, array $ri_constants): void {
                     <th><label for="ri_client_secret">Client Secret</label></th>
                     <td>
                         <input type="password" id="ri_client_secret" name="ri_client_secret" class="regular-text"
-                               value="<?php echo esc_attr($opts['client_secret']); ?>"
+                               value="<?php echo ri_is_locked('client_secret', $ri_constants) ? '' : esc_attr($opts['client_secret']); ?>"
                                <?php echo ri_is_locked('client_secret', $ri_constants) ? 'readonly' : ''; ?>>
                         <?php ri_locked_notice('client_secret', $ri_constants); ?>
                         <p class="description">Secret del client confidenziale registrato su Identity.</p>
@@ -147,8 +147,9 @@ function ri_locked_notice(string $option_key, array $ri_constants): void {
                                value="<?php echo esc_attr($opts['session_recheck_seconds'] ?? 300); ?>"> secondi
                         <p class="description">
                             Ogni quanto rivalidare la sessione con un refresh, anche se l'access token è ancora valido.
-                            È il tempo massimo entro cui un <strong>logout eseguito su Identity si propaga a WordPress</strong>.
-                            Valori bassi = logout più reattivo ma più richieste al server. Default: 300 (5 min). Min 30, max 86400.
+                            È il tempo massimo entro cui si chiude la sessione di un <strong>account cancellato o che non può più accedere</strong>.
+                            Il logout eseguito su Identity non chiude la sessione di questo sito, finché l'utente non apre "Dettagli account".
+                            Valori bassi = più richieste al server. Default: 300 (5 min). Min 30, max 86400.
                         </p>
                     </td>
                 </tr>
