@@ -145,38 +145,50 @@ class OidcClient {
         // Where to land after the check (a local WP URL): kept with the request, read at the callback.
         $return_to = wp_validate_redirect(esc_url_raw(wp_unslash($_GET['return_to'] ?? '')), home_url('/'));
 
+        Logger::info('account_check_start', 'Verifica silenziosa sessione (prompt=none) prima del profilo', [
+            'user_id' => $user_id,
+        ]);
+        $this->redirectToAccountCheck('account', $return_to, ['prompt' => 'none']);
+    }
+
+    /**
+     * Asks Identity who is signed in there. The answer goes to handleAccountCheckCallback.
+     */
+    private function redirectToAccountCheck(string $intent, string $return_to, array $extra_params = []): void {
         $params = [
             'response_type' => 'code',
             'client_id'     => $this->settings->get('client_id'),
             'redirect_uri'  => $this->settings->getCallbackUrl(),
             'scope'         => 'openid', // only who the user is: no refresh token to leave behind
-            'prompt'        => 'none', // verifica silenziosa: nessuna schermata
-        ] + ri_start_oidc_request('account', $return_to);
+        ] + $extra_params + ri_start_oidc_request($intent, $return_to);
 
-        $url = $this->settings->getAuthorizationEndpoint() . '?' . http_build_query($params);
-
-        Logger::info('account_check_start', 'Verifica silenziosa sessione (prompt=none) prima del profilo', [
-            'user_id' => $user_id,
-        ]);
-
-        wp_redirect($url);
+        wp_redirect($this->settings->getAuthorizationEndpoint() . '?' . http_build_query($params));
         exit;
     }
 
     /**
-     * Gestisce la risposta del check silenzioso (prompt=none) avviato da handleAccountRedirect.
+     * Gestisce la risposta del check avviato da handleAccountRedirect.
      *
      * - error=login_required → l'utente si è sloggato da Identity: chiudiamo anche la
      *   sessione WP e lo mandiamo al login (niente stato bloccato).
      * - code di un altro utente (computer condiviso) → la sessione WP non è di chi è davanti
      *   allo schermo: la chiudiamo allo stesso modo.
      * - code dello stesso utente → procediamo al profilo Identity.
-     * - altri errori, o code che non si riesce a verificare → non intrappoliamo: mandiamo al
-     *   profilo Identity in modo interattivo, così Identity può gestire eventuali interazioni.
+     * - altri errori alla domanda silenziosa (es. interaction_required: scuola da confermare,
+     *   profilo da completare) → la ripetiamo senza prompt=none, così Identity mostra le sue
+     *   pagine e poi dice chi è l'utente.
+     * - errore anche lì, o code che non si riesce a verificare → non intrappoliamo: mandiamo
+     *   al profilo Identity.
      */
     private function handleAccountCheckCallback(array $request): void {
         $user_id = get_current_user_id();
         $return_to = $request['return_to'] ?? home_url('/');
+
+        // Another tab signed the user out, or someone else in: the answer is about a session that is gone.
+        if (($request['user_id'] ?? null) !== $user_id) {
+            wp_safe_redirect($return_to);
+            exit;
+        }
 
         if (isset($_GET['error'])) {
             $error = sanitize_text_field($_GET['error']);
@@ -189,9 +201,15 @@ class OidcClient {
                 $this->endCheckedSession($user_id, $return_to);
             }
 
-            // Altri errori (es. interaction_required/consent_required): la sessione può essere
-            // viva ma serve interazione. Non slogghiamo: mandiamo al profilo in modo interattivo.
-            Logger::warning('account_check_error', "Check sessione: errore '$error' — redirect interattivo al profilo", [
+            // Asked again once: a second error goes on to the profile.
+            if ($request['intent'] === 'account') {
+                Logger::info('account_check_interactive', "Check sessione: '$error' — domanda ripetuta in modo interattivo", [
+                    'user_id' => $user_id,
+                ]);
+                $this->redirectToAccountCheck('account_interactive', $return_to);
+            }
+
+            Logger::warning('account_check_error', "Check sessione: errore '$error' — redirect al profilo", [
                 'user_id' => $user_id,
             ]);
             wp_redirect($this->settings->getIdentityAccountUrl($return_to));
@@ -220,7 +238,7 @@ class OidcClient {
     }
 
     /**
-     * The silent check says the WP session has to end. Its callback comes through admin-ajax, where
+     * The check says the WP session has to end. Its callback comes through admin-ajax, where
      * forceLogout does not redirect: the flag for the "session ended" notice is added here.
      */
     private function endCheckedSession(int $user_id, string $return_to): void {
@@ -252,9 +270,9 @@ class OidcClient {
             return;
         }
 
-        // Check silenzioso della sessione (prompt=none) avviato da ri_account: non è un login,
-        // va gestito a parte per non intrappolare l'utente e per non rifare la sync completa.
-        if ($request['intent'] === 'account') {
+        // Check della sessione avviato da ri_account: non è un login, va gestito a parte per non
+        // intrappolare l'utente e per non rifare la sync completa.
+        if ($request['intent'] !== 'login') {
             $this->handleAccountCheckCallback($request);
             return;
         }
@@ -1055,8 +1073,7 @@ class OidcClient {
             update_user_meta($user_id, 'ri_refresh_expires_at', $refresh_expires_at);
         }
 
-        // Prossima rivalidazione forzata della sessione (vedi ensureTokensFresh): garantisce
-        // che un logout su Identity si propaghi a WP entro l'intervallo configurato.
+        // Prossima rivalidazione forzata della sessione (vedi ensureTokensFresh).
         update_user_meta($user_id, 'ri_next_check', time() + $this->settings->getSessionRecheckSeconds());
     }
 
@@ -1150,7 +1167,7 @@ class OidcClient {
         if (is_wp_error($result)) {
             if ($result->get_error_code() === 'invalid_grant') {
                 // After a failed attempt the token may have been spent by an answer that never arrived:
-                // it no longer tells whether the user signed out of Identity. The WP session stays.
+                // it no longer tells whether the account can still sign in. The WP session stays.
                 if (!empty($retry_after)) {
                     Logger::warning('session_unverifiable', "Refresh token speso da un tentativo fallito per utente #$user_id — sessione mantenuta");
                     $this->clearTokens($user_id);
@@ -1228,8 +1245,8 @@ class OidcClient {
                 'error'       => $error ?: 'N/D',
             ]);
 
-            // invalid_grant / invalid_token: il refresh token non è più valido — revocato
-            // (es. logout su Identity), scaduto o già usato. L'utente NON è più autorizzato:
+            // invalid_grant / invalid_token: il refresh token non è più valido — scaduto, già
+            // usato, o di un account cancellato o non più ammesso. L'utente NON è più autorizzato:
             // codice dedicato così ensureTokensFresh può forzare il logout WP. Ogni altro
             // esito (5xx, risposta malformata) è trattato come transitorio.
             if (in_array($error, ['invalid_grant', 'invalid_token'], true)) {

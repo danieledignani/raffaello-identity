@@ -4,7 +4,7 @@ Tags: oidc, openid-connect, identity, sso, login
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8.6
+Stable tag: 1.8.7
 License: GPLv2 or later
 
 Integrazione OIDC con GruppoRaffaello.Identity — login, profilo utente, ruoli e claim configurabili.
@@ -85,6 +85,14 @@ Esempio pagina login:
 * `ri_user_synced` (action) — Chiamato dopo la sincronizzazione dell'utente. Parametri: `$user_id`, `$userinfo`, `$tokens`
 
 == Changelog ==
+
+= 1.8.7 =
+* "Dettagli account" riconosce un altro utente anche quando Identity deve prima chiedergli qualcosa, come la conferma della scuola: la domanda viene ripetuta con le pagine di Identity invece di lasciare aperta la sessione di prima.
+* Se nel frattempo in un'altra scheda la sessione del sito è cambiata, la risposta del controllo viene ignorata e chi è appena entrato non viene fatto uscire.
+* Chi rientra da "Il mio account" o dal checkout dopo una sessione terminata non vede più l'invito ad accedere di nuovo.
+* `ri_account_url()` passa dallo stesso controllo dei menu e degli shortcode, invece di aprire direttamente Identity.
+* Il test della configurazione funziona anche con PHP 7.4 e WordPress 5.8.
+* Impostazioni: "Ricontrollo sessione" dice quando si chiude la sessione di un account che non può più accedere.
 
 = 1.8.6 =
 * "Dettagli account" controlla che su Identity ci sia lo stesso utente del sito: su un computer condiviso la sessione di chi non è uscito viene chiusa invece di restare a chi è entrato dopo.

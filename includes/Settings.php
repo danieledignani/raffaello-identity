@@ -99,8 +99,8 @@ class Settings {
     }
 
     /**
-     * Intervallo (secondi) di rivalidazione forzata della sessione: entro questo tempo un
-     * logout eseguito su Identity si propaga a WordPress. Clampato a [30, 86400].
+     * Intervallo (secondi) di rivalidazione forzata della sessione, vedi
+     * OidcClient::ensureTokensFresh. Clampato a [30, 86400].
      */
     public function getSessionRecheckSeconds(): int {
         $value = (int) $this->get('session_recheck_seconds', 300);

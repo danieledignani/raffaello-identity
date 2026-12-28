@@ -96,14 +96,14 @@ function ri_save_options(array $options): void {
 /**
  * Starts an authorization request and returns the parameters that tie its answer to this browser:
  * state, nonce and PKCE challenge. A cookie named after the state keeps what the callback needs
- * to know, one per request: two tabs or a double click do not cancel each other, and nothing
- * depends on a PHP session. The cookie is host-only and bound to the path of admin-ajax, where
- * the start and the callback live.
+ * to know, the current WP user included. There is one per request: two tabs or a double click do
+ * not cancel each other, and nothing depends on a PHP session. The cookie is host-only and bound
+ * to the path of admin-ajax, where the start and the callback live.
  */
 function ri_start_oidc_request(string $intent, string $return_to = ''): array {
     $state = bin2hex(random_bytes(20));
     $code_verifier = bin2hex(random_bytes(32));
-    $request = ['intent' => $intent, 'code_verifier' => $code_verifier];
+    $request = ['intent' => $intent, 'code_verifier' => $code_verifier, 'user_id' => get_current_user_id()];
     if ($return_to !== '') {
         $request['return_to'] = $return_to;
     }
@@ -154,12 +154,12 @@ function ri_oidc_request_cookie_options(int $expires): array {
 }
 
 /**
- * URL della pagina profilo sul server Identity, con returnUrl verso il sito corrente.
- * Usabile in template, widget e menu personalizzati.
+ * URL del profilo: passa dal controllo della sessione (ri_account), poi porta alla pagina di Identity
+ * con returnUrl verso il sito corrente. Usabile in template, widget e menu personalizzati.
  */
 function ri_account_url(?string $return_to = null): string {
     $settings = new \RaffaelloIdentity\Settings();
-    return $settings->getIdentityAccountUrl($return_to);
+    return $settings->getAccountUrl($return_to);
 }
 
 /**

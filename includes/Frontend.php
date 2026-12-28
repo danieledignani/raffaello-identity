@@ -537,7 +537,8 @@ class Frontend {
 
         if (is_account_page() || (is_checkout() && $this->checkoutNeedsLogin($endpoint))) {
             // Coming back to these two would sign the customer out, or ask for the old password.
-            $return_to = in_array($endpoint, ['customer-logout', 'lost-password'], true) ? '' : home_url(add_query_arg([]));
+            // The "session ended" notice would tell who has just signed in to sign in.
+            $return_to = in_array($endpoint, ['customer-logout', 'lost-password'], true) ? '' : home_url(remove_query_arg('ri_session_ended'));
 
             Logger::info('wc_redirect_login', 'Utente non loggato su My Account o checkout, redirect a Identity');
             wp_redirect($this->oidc->getAuthorizationUrl($return_to));

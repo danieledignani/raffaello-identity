@@ -147,7 +147,7 @@ function ri_locked_notice(string $option_key, array $ri_constants): void {
                                value="<?php echo esc_attr($opts['session_recheck_seconds'] ?? 300); ?>"> secondi
                         <p class="description">
                             Ogni quanto rivalidare la sessione con un refresh, anche se l'access token è ancora valido.
-                            È il tempo massimo entro cui si chiude la sessione di un <strong>account cancellato o che non può più accedere</strong>.
+                            La sessione di un <strong>account cancellato o che non può più accedere</strong> si chiude alla prima pagina aperta dopo questo tempo, checkout escluso.
                             Il logout eseguito su Identity non chiude la sessione di questo sito, finché l'utente non apre "Dettagli account".
                             Valori bassi = più richieste al server. Default: 300 (5 min). Min 30, max 86400.
                         </p>

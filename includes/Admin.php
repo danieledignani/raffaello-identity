@@ -635,7 +635,7 @@ class Admin {
         $checks['scopes'] = [
             'label'  => 'Scope',
             'value'  => $this->settings->getScopes(),
-            'ok'     => str_contains($this->settings->getScopes(), 'openid'),
+            'ok'     => in_array('openid', explode(' ', $this->settings->getScopes()), true),
             'fix'    => 'Lo scope "openid" è obbligatorio per OIDC.',
         ];
 
