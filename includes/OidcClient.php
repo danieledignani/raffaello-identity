@@ -90,7 +90,7 @@ class OidcClient {
 
     /**
      * Handler of the ri_start_login endpoint: starts the authorization request and sends the
-     * browser to Identity. No nonce: the id_token is never read, the profile comes from userinfo.
+     * browser to Identity.
      */
     public function handleStartLogin(): void {
         $return_to = wp_validate_redirect(esc_url_raw(wp_unslash($_GET['return_to'] ?? '')));
@@ -100,8 +100,7 @@ class OidcClient {
             'client_id'     => $this->settings->get('client_id'),
             'redirect_uri'  => $this->settings->getCallbackUrl(),
             'scope'         => $this->settings->getScopes(),
-            'state'         => ri_start_oidc_request('login', $return_to),
-        ];
+        ] + ri_start_oidc_request('login', $return_to);
 
         $url = $this->settings->getAuthorizationEndpoint() . '?' . http_build_query($params);
 
@@ -150,9 +149,8 @@ class OidcClient {
             'client_id'     => $this->settings->get('client_id'),
             'redirect_uri'  => $this->settings->getCallbackUrl(),
             'scope'         => $this->settings->getScopes(),
-            'state'         => ri_start_oidc_request('account', $return_to),
             'prompt'        => 'none', // verifica silenziosa: nessuna schermata
-        ];
+        ] + ri_start_oidc_request('account', $return_to);
 
         $url = $this->settings->getAuthorizationEndpoint() . '?' . http_build_query($params);
 
@@ -267,7 +265,7 @@ class OidcClient {
             'token_endpoint' => $this->settings->getTokenEndpoint(),
         ]);
 
-        $tokens = $this->exchangeCode($code);
+        $tokens = $this->exchangeCode($code, $request['code_verifier']);
         if (is_wp_error($tokens)) {
             Logger::error('token_exchange_failed', 'Scambio code fallito: ' . $tokens->get_error_message(), [
                 'error_code'    => $tokens->get_error_code(),
@@ -288,6 +286,12 @@ class OidcClient {
             'expires_in'        => $tokens['expires_in'] ?? 'N/D',
         ]);
 
+        // Before the access token is used for anything.
+        $sub = $this->getIdTokenSub($tokens['id_token'] ?? '', ri_oidc_nonce($request['code_verifier']));
+        if ($sub === null) {
+            wp_die('La risposta del server Identity non è valida.', 'Errore Token', ['response' => 500]);
+        }
+
         // Recupera le informazioni utente
         Logger::info('userinfo_start', 'Richiesta informazioni utente', [
             'userinfo_endpoint' => $this->settings->getUserInfoEndpoint(),
@@ -304,6 +308,14 @@ class OidcClient {
                 'Errore Profilo',
                 ['response' => 500]
             );
+        }
+
+        if ($userinfo['sub'] !== $sub) {
+            Logger::error('userinfo_sub_mismatch', "Il profilo ricevuto non è dell'utente dell'id_token", [
+                'id_token_sub' => $sub,
+                'userinfo_sub' => $userinfo['sub'],
+            ]);
+            wp_die('Il profilo ricevuto non corrisponde a questo accesso.', 'Errore Profilo', ['response' => 500]);
         }
 
         Logger::info('userinfo_ok', 'Informazioni utente ricevute', [
@@ -418,11 +430,12 @@ class OidcClient {
     /**
      * Scambia l'authorization code per access/refresh/id token.
      */
-    private function exchangeCode(string $code) {
+    private function exchangeCode(string $code, string $code_verifier) {
         $request = [
             'body' => [
                 'grant_type'    => 'authorization_code',
                 'code'          => $code,
+                'code_verifier' => $code_verifier,
                 'redirect_uri'  => $this->settings->getCallbackUrl(),
                 'client_id'     => $this->settings->get('client_id'),
                 'client_secret' => $this->settings->get('client_secret'),
@@ -447,20 +460,58 @@ class OidcClient {
         $raw_body = wp_remote_retrieve_body($response);
         $parsed = json_decode($raw_body, true);
 
-        if ($status !== 200 || empty($parsed['access_token'])) {
+        if (!$this->isTokenResponse($status, $parsed)) {
             $error = $parsed['error_description'] ?? $parsed['error'] ?? 'Risposta non valida dal server token';
 
             Logger::error('token_response_error', "Risposta token non valida (HTTP $status)", [
                 'http_status'       => $status,
                 'error'             => $parsed['error'] ?? 'N/D',
                 'error_description' => $parsed['error_description'] ?? 'N/D',
-                'response_body'     => mb_substr($raw_body, 0, 500),
+                'response_body'     => empty($parsed['access_token']) ? mb_substr($raw_body, 0, 500) : '',
             ]);
 
             return new \WP_Error('token_error', $error);
         }
 
         return $parsed;
+    }
+
+    /**
+     * Bearer is the only type of token this client can use (RFC 6749, 7.1).
+     */
+    private function isTokenResponse($status, $body): bool {
+        return $status === 200 && !empty($body['access_token']) && strcasecmp($body['token_type'] ?? '', 'Bearer') === 0;
+    }
+
+    /**
+     * The user an id_token is about, or null when it is not valid: issued by Identity, to this
+     * client, not expired and for the request with this nonce (OpenID Connect Core, 3.1.3.7).
+     * The signature is not checked: the token comes straight from the token endpoint, where the
+     * specification accepts TLS in its place.
+     */
+    private function getIdTokenSub(string $id_token, ?string $nonce = null): ?string {
+        $claims = json_decode(base64_decode(strtr(explode('.', $id_token)[1] ?? '', '-_', '+/')), true);
+
+        $wrong = array_keys(array_filter([
+            // Identity's issuer ends with a slash, which the setting drops.
+            'iss'   => ($claims['iss'] ?? '') !== $this->settings->getIssuer() . '/',
+            'aud'   => (array) ($claims['aud'] ?? []) !== [$this->settings->get('client_id')],
+            'exp'   => (int) ($claims['exp'] ?? 0) <= time(),
+            'sub'   => empty($claims['sub']),
+            'nonce' => $nonce !== null && ($claims['nonce'] ?? null) !== $nonce,
+        ]));
+
+        if ($wrong) {
+            Logger::error('id_token_invalid', 'Id_token rifiutato: ' . implode(', ', $wrong), [
+                'iss' => $claims['iss'] ?? 'N/D',
+                'aud' => $claims['aud'] ?? 'N/D',
+                'exp' => $claims['exp'] ?? 'N/D',
+                'sub' => $claims['sub'] ?? 'N/D',
+            ]);
+            return null;
+        }
+
+        return $claims['sub'];
     }
 
     /**
@@ -1143,7 +1194,7 @@ class OidcClient {
 
         $status = wp_remote_retrieve_response_code($response);
         $body = json_decode(wp_remote_retrieve_body($response), true);
-        if (empty($body['access_token'])) {
+        if (!$this->isTokenResponse($status, $body)) {
             $error = $body['error'] ?? '';
 
             Logger::error('refresh_failed', 'Rinnovo token fallito', [
@@ -1159,6 +1210,11 @@ class OidcClient {
                 return new \WP_Error('invalid_grant', 'La sessione non è più valida.');
             }
 
+            return new \WP_Error('refresh_error', 'Impossibile rinnovare il token.');
+        }
+
+        // A refresh may come without a new id_token; when there is one it is about the same user.
+        if (isset($body['id_token']) && $this->getIdTokenSub($body['id_token']) !== get_user_meta($user_id, 'ri_oidc_sub', true)) {
             return new \WP_Error('refresh_error', 'Impossibile rinnovare il token.');
         }
 

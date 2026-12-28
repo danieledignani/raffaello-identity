@@ -4,7 +4,7 @@ Tags: oidc, openid-connect, identity, sso, login
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8.4
+Stable tag: 1.8.5
 License: GPLv2 or later
 
 Integrazione OIDC con GruppoRaffaello.Identity — login, profilo utente, ruoli e claim configurabili.
@@ -85,6 +85,11 @@ Esempio pagina login:
 * `ri_user_synced` (action) — Chiamato dopo la sincronizzazione dell'utente. Parametri: `$user_id`, `$userinfo`, `$tokens`
 
 == Changelog ==
+
+= 1.8.5 =
+* Accesso conforme a OpenID Connect: ogni richiesta usa PKCE (S256) e un nonce, quindi un codice di accesso vale solo nel browser che lo ha chiesto; l'`id_token` viene controllato (issuer, client, scadenza, nonce) e deve riguardare lo stesso utente del profilo. Con questa versione su Identity si può rendere PKCE obbligatorio per il client del sito.
+* Il rinnovo scarta una risposta che non è valida o che riguarda un altro utente; la sessione resta aperta.
+* Test di connessione: il 401 di userinfo è indicato come esito previsto, un errore del server non passa più per "credenziali valide" e un issuer diverso da quello configurato viene segnalato.
 
 = 1.8.4 =
 * Checkout WooCommerce: chi non è loggato va al login Identity e torna alla stessa pagina con il suo carrello; prima il messaggio di WooCommerce mostrava il link come testo. Vale anche per "Il mio account" e per i link di pagamento di un ordine; gli ordini senza cliente restano accessibili senza login.

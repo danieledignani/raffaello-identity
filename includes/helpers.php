@@ -94,21 +94,36 @@ function ri_save_options(array $options): void {
 }
 
 /**
- * Starts an authorization request and returns its state. A cookie named after the state keeps
- * what the callback needs to know, one per request: two tabs or a double click do not cancel
- * each other, and nothing depends on a PHP session. The cookie is host-only and bound to the
- * path of admin-ajax, where the start and the callback live.
+ * Starts an authorization request and returns the parameters that tie its answer to this browser:
+ * state, nonce and PKCE challenge. A cookie named after the state keeps what the callback needs
+ * to know, one per request: two tabs or a double click do not cancel each other, and nothing
+ * depends on a PHP session. The cookie is host-only and bound to the path of admin-ajax, where
+ * the start and the callback live.
  */
-function ri_start_oidc_request(string $intent, string $return_to = ''): string {
+function ri_start_oidc_request(string $intent, string $return_to = ''): array {
     $state = bin2hex(random_bytes(20));
-    $request = ['intent' => $intent];
+    $code_verifier = bin2hex(random_bytes(32));
+    $request = ['intent' => $intent, 'code_verifier' => $code_verifier];
     if ($return_to !== '') {
         $request['return_to'] = $return_to;
     }
 
     setcookie('ri_oidc_' . $state, wp_json_encode($request), ri_oidc_request_cookie_options(time() + 30 * MINUTE_IN_SECONDS));
 
-    return $state;
+    return [
+        'state'                 => $state,
+        'nonce'                 => ri_oidc_nonce($code_verifier),
+        'code_challenge'        => rtrim(strtr(base64_encode(hash('sha256', $code_verifier, true)), '+/', '-_'), '='),
+        'code_challenge_method' => 'S256',
+    ];
+}
+
+/**
+ * The nonce is a digest of the secret in the cookie: who reads it in the address of the request
+ * cannot make a cookie that matches it.
+ */
+function ri_oidc_nonce(string $code_verifier): string {
+    return hash('sha256', 'nonce' . $code_verifier);
 }
 
 /**
@@ -125,7 +140,7 @@ function ri_consume_oidc_request(string $state): ?array {
     setcookie($name, '', ri_oidc_request_cookie_options(time() - YEAR_IN_SECONDS));
     unset($_COOKIE[$name]);
 
-    return is_array($request) && isset($request['intent']) ? $request : null;
+    return isset($request['intent'], $request['code_verifier']) ? $request : null;
 }
 
 function ri_oidc_request_cookie_options(int $expires): array {

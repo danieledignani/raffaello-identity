@@ -468,6 +468,17 @@ class Admin {
             ];
         }
 
+        // The login refuses an id_token of another issuer.
+        $issuer_matches = ($body['issuer'] ?? '') === $issuer . '/';
+
+        if ($missing) {
+            $message = 'Endpoint mancanti nella discovery: ' . implode(', ', $missing);
+        } elseif (!$issuer_matches) {
+            $message = "Il server si dichiara con un issuer diverso da quello configurato ($issuer): gli accessi verrebbero rifiutati.";
+        } else {
+            $message = "Server Identity raggiungibile e configurato correttamente ({$elapsed}ms).";
+        }
+
         $supported_scopes = $body['scopes_supported'] ?? [];
         $our_scopes = explode(' ', $this->settings->getScopes());
         $unsupported = array_diff($our_scopes, $supported_scopes);
@@ -475,11 +486,9 @@ class Admin {
         $grant_types = $body['grant_types_supported'] ?? [];
 
         return [
-            'success'           => empty($missing),
+            'success'           => !$missing && $issuer_matches,
             'step'              => 'discovery',
-            'message'           => empty($missing)
-                ? "Server Identity raggiungibile e configurato correttamente ({$elapsed}ms)."
-                : 'Endpoint mancanti nella discovery: ' . implode(', ', $missing),
+            'message'           => $message,
             'url'               => $discovery_url,
             'response_time_ms'  => $elapsed,
             'issuer'            => $body['issuer'] ?? '—',
@@ -521,27 +530,25 @@ class Admin {
         $status = wp_remote_retrieve_response_code($response);
         $body = json_decode(wp_remote_retrieve_body($response), true);
 
-        $client_valid = true;
+        $error = $body['error'] ?? '';
         $fix = '';
 
-        if ($status === 400 && isset($body['error'])) {
-            if ($body['error'] === 'invalid_client') {
-                $client_valid = false;
-                $fix = 'Client ID o Client Secret non validi. Verifica le credenziali nelle impostazioni.';
-            } elseif ($body['error'] === 'unsupported_grant_type') {
-                $client_valid = true;
-            }
-        } elseif ($status === 401) {
-            $client_valid = false;
-            $fix = 'Autenticazione client fallita (HTTP 401). Verifica Client ID e Client Secret.';
+        // The login client has no client_credentials grant: unauthorized_client is the answer to a valid secret.
+        $client_valid = ($status === 200 && !empty($body['access_token'])) || $error === 'unauthorized_client';
+
+        if ($client_valid) {
+            $message = "Token endpoint raggiungibile, credenziali client valide ({$elapsed}ms).";
+        } elseif ($status === 401 || $error === 'invalid_client') {
+            $message = 'Token endpoint raggiungibile ma credenziali client non valide.';
+            $fix = 'Client ID o Client Secret non validi. Verifica le credenziali nelle impostazioni.';
+        } else {
+            $message = "Il token endpoint ha risposto con HTTP $status inatteso: credenziali non verificate.";
         }
 
         return [
             'success'          => $client_valid,
             'step'             => 'token_endpoint',
-            'message'          => $client_valid
-                ? "Token endpoint raggiungibile, credenziali client valide ({$elapsed}ms)."
-                : "Token endpoint raggiungibile ma credenziali client non valide.",
+            'message'          => $message,
             'url'              => $this->settings->getTokenEndpoint(),
             'http_status'      => $status,
             'response_time_ms' => $elapsed,
@@ -572,7 +579,7 @@ class Admin {
         }
 
         $status = wp_remote_retrieve_response_code($response);
-        $reachable = in_array($status, [200, 401, 403], true);
+        $token_refused = $status === 401;
 
         $user_id = get_current_user_id();
         $access_token = get_user_meta($user_id, 'ri_access_token', true);
@@ -587,10 +594,10 @@ class Admin {
         }
 
         return [
-            'success'          => $reachable,
+            'success'          => $token_refused,
             'step'             => 'userinfo_endpoint',
-            'message'          => $reachable
-                ? "Endpoint userinfo raggiungibile ({$elapsed}ms)."
+            'message'          => $token_refused
+                ? "Endpoint userinfo raggiungibile ({$elapsed}ms): ha rifiutato il token di prova con HTTP 401, come previsto."
                 : "L'endpoint userinfo ha risposto con HTTP $status inatteso.",
             'url'              => $this->settings->getUserInfoEndpoint(),
             'http_status'      => $status,
