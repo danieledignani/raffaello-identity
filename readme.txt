@@ -4,7 +4,7 @@ Tags: oidc, openid-connect, identity, sso, login
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8.8
+Stable tag: 1.8.9
 License: GPLv2 or later
 
 Integrazione OIDC con GruppoRaffaello.Identity — login, profilo utente, ruoli e claim configurabili.
@@ -85,6 +85,10 @@ Esempio pagina login:
 * `ri_user_synced` (action) — Chiamato dopo la sincronizzazione dell'utente. Parametri: `$user_id`, `$userinfo`, `$tokens`
 
 == Changelog ==
+
+= 1.8.9 =
+* Gli errori di accesso sono spiegati con una frase in italiano, sempre con il link per riprovare: email da confermare, autorizzazione rifiutata, richiesta scaduta o problema temporaneo. Codici e descrizioni tecniche di Identity e di WordPress restano solo nel log.
+* Chi non è ammesso dal sito (registrazione automatica spenta o filtri `ri_user_login_test` e `ri_user_creation_test`) legge solo il motivo, con stato 403 invece di 500.
 
 = 1.8.8 =
 * I campi di Identity nel profilo utente sono di sola lettura anche al salvataggio.

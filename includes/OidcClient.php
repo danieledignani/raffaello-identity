@@ -16,6 +16,14 @@ class OidcClient {
      *  dalle impostazioni (Settings::getSessionRecheckSeconds/getRefreshTimeoutSeconds). */
     private const REFRESH_RETRY_BACKOFF_SECONDS = 120;
 
+    /** What the user reads for an error of Identity, by its code. The descriptions are for developers: they go to the log. */
+    private const IDENTITY_ERROR_MESSAGES = [
+        'access_denied'   => "Non hai autorizzato il sito ad accedere ai tuoi dati, quindi l'accesso non è stato completato.",
+        // Identity answers this for an email still to be confirmed, but also for a malformed request.
+        'invalid_request' => "Non è stato possibile completare l'accesso. Se non hai ancora confermato il tuo indirizzo email, apri il link che ti abbiamo inviato e poi accedi di nuovo. Se succede ancora, contatta l'assistenza.",
+        'invalid_grant'   => 'La richiesta di accesso è scaduta prima di essere completata.',
+    ];
+
     private Settings $settings;
 
     public function __construct(Settings $settings) {
@@ -287,17 +295,13 @@ class OidcClient {
                 'error_description' => $desc,
             ]);
 
-            wp_die(
-                sprintf('Errore di autenticazione: %s — %s', esc_html($error), esc_html($desc)),
-                'Errore Login',
-                ['response' => 403]
-            );
+            $this->dieWithLoginError(403, $error);
         }
 
         $code = sanitize_text_field($_GET['code'] ?? '');
         if ($code === '') {
             Logger::error('callback_invalid', 'Code mancante nel callback');
-            wp_die('Parametri mancanti nella risposta di autenticazione.', 'Errore', ['response' => 400]);
+            $this->dieWithLoginError(400);
         }
 
         // Scambia il code per i token
@@ -311,11 +315,7 @@ class OidcClient {
                 'error_code'    => $tokens->get_error_code(),
                 'error_message' => $tokens->get_error_message(),
             ]);
-            wp_die(
-                'Errore nello scambio del codice: ' . esc_html($tokens->get_error_message()),
-                'Errore Token',
-                ['response' => 500]
-            );
+            $this->dieWithLoginError(500, $tokens->get_error_code());
         }
 
         Logger::info('token_exchange_ok', 'Token ricevuti con successo', [
@@ -329,7 +329,7 @@ class OidcClient {
         // Before the access token is used for anything.
         $sub = $this->getIdTokenSub($tokens['id_token'] ?? '', ri_oidc_nonce($request['code_verifier']));
         if ($sub === null) {
-            wp_die('La risposta del server Identity non è valida.', 'Errore Token', ['response' => 500]);
+            $this->dieWithLoginError(500);
         }
 
         // Recupera le informazioni utente
@@ -343,11 +343,7 @@ class OidcClient {
                 'error_code'    => $userinfo->get_error_code(),
                 'error_message' => $userinfo->get_error_message(),
             ]);
-            wp_die(
-                'Errore nel recupero del profilo: ' . esc_html($userinfo->get_error_message()),
-                'Errore Profilo',
-                ['response' => 500]
-            );
+            $this->dieWithLoginError(500);
         }
 
         if ($userinfo['sub'] !== $sub) {
@@ -355,7 +351,7 @@ class OidcClient {
                 'id_token_sub' => $sub,
                 'userinfo_sub' => $userinfo['sub'],
             ]);
-            wp_die('Il profilo ricevuto non corrisponde a questo accesso.', 'Errore Profilo', ['response' => 500]);
+            $this->dieWithLoginError(500);
         }
 
         Logger::info('userinfo_ok', 'Informazioni utente ricevute', [
@@ -370,21 +366,20 @@ class OidcClient {
         // Crea o aggiorna l'utente WP
         $user_id = $this->syncUser($userinfo, $tokens);
         if (is_wp_error($user_id)) {
-            // An expected refusal, already logged by syncUser.
-            if ($user_id->get_error_code() === 'link_conflict') {
-                wp_die(esc_html($user_id->get_error_message()), 'Accesso non consentito', ['response' => 403]);
+            // link_conflict is an expected refusal, already logged by syncUser.
+            if ($user_id->get_error_code() !== 'link_conflict') {
+                Logger::error('user_sync_failed', 'Sincronizzazione utente fallita: ' . $user_id->get_error_message(), [
+                    'error_code'    => $user_id->get_error_code(),
+                    'error_message' => $user_id->get_error_message(),
+                    'email'         => $userinfo['email'] ?? 'N/D',
+                ]);
             }
 
-            Logger::error('user_sync_failed', 'Sincronizzazione utente fallita: ' . $user_id->get_error_message(), [
-                'error_code'    => $user_id->get_error_code(),
-                'error_message' => $user_id->get_error_message(),
-                'email'         => $userinfo['email'] ?? 'N/D',
-            ]);
-            wp_die(
-                'Errore nella sincronizzazione utente: ' . esc_html($user_id->get_error_message()),
-                'Errore Utente',
-                ['response' => 500]
-            );
+            // These two are faults; the other errors are refusals, with a sentence for the user.
+            if (in_array($user_id->get_error_code(), ['no_email', 'create_failed'], true)) {
+                $this->dieWithLoginError(500);
+            }
+            wp_die(esc_html($user_id->get_error_message()), 'Accesso non consentito', ['response' => 403]);
         }
 
         // Login WP
@@ -460,6 +455,15 @@ class OidcClient {
         );
     }
 
+    private function dieWithLoginError(int $status, string $identity_error = ''): void {
+        wp_die(
+            self::IDENTITY_ERROR_MESSAGES[$identity_error]
+                ?? "Non è stato possibile completare l'accesso. Riprova tra qualche minuto: se succede ancora, contatta l'assistenza.",
+            'Accesso non completato',
+            ['response' => $status]
+        );
+    }
+
     public function dieWithLoginLink($message, $title = '', $args = []): void {
         _default_wp_die_handler($message, $title, wp_parse_args($args, [
             'link_url'  => $this->getAuthorizationUrl(),
@@ -510,7 +514,7 @@ class OidcClient {
                 'response_body'     => empty($parsed['access_token']) ? mb_substr($raw_body, 0, 500) : '',
             ]);
 
-            return new \WP_Error('token_error', $error);
+            return new \WP_Error($parsed['error'] ?? 'token_error', $error);
         }
 
         return $parsed;
@@ -745,7 +749,7 @@ class OidcClient {
                     'email' => $email,
                     'sub'   => $sub,
                 ]);
-                return new \WP_Error('no_auto_register', 'La registrazione automatica è disabilitata.');
+                return new \WP_Error('no_auto_register', "Il tuo account non è abilitato su questo sito: contatta l'assistenza.");
             }
 
             /**
@@ -764,7 +768,7 @@ class OidcClient {
                     'sub'   => $sub,
                     'email' => $email,
                 ]);
-                return new \WP_Error('creation_denied', 'La creazione di questo utente non è consentita.');
+                return new \WP_Error('creation_denied', "Il tuo account non è abilitato su questo sito: contatta l'assistenza.");
             }
 
             // As strict and as short as wp_insert_user wants it, or username_exists would check another name.
@@ -802,9 +806,10 @@ class OidcClient {
                 Logger::error('sync_create_failed', "Creazione utente WP fallita", [
                     'email'         => $email,
                     'username'      => $username,
+                    'error_code'    => $user_id->get_error_code(),
                     'error_message' => $user_id->get_error_message(),
                 ]);
-                return $user_id;
+                return new \WP_Error('create_failed', $user_id->get_error_message());
             }
 
             Logger::info('sync_user_created', "Nuovo utente WordPress creato", [
