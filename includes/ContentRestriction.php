@@ -22,6 +22,13 @@ class ContentRestriction {
         // Enforcement: blocca pagine ristrette su template_redirect
         add_action('template_redirect', [$this, 'enforceRestriction']);
 
+        // Everywhere else (REST, feeds, archives, comments) core hides what needs a password.
+        // Priority 20: after the REST API lifts the check for a correct password.
+        add_filter('post_password_required', [$this, 'hideRestrictedContent'], 20, 2);
+        add_filter('the_password_form', [$this, 'removePasswordForm'], 10, 2);
+        add_filter('yootheme_source_post_teaser', [$this, 'hideTeaser'], 10, 2);
+        add_filter('posts_search', [$this, 'excludeFromSearch']);
+
         // Shortcode [ri_restrict]
         add_shortcode('ri_restrict', [$this, 'renderRestrictShortcode']);
 
@@ -215,33 +222,55 @@ class ContentRestriction {
         }
 
         $post_id = get_queried_object_id();
-        if (empty($post_id)) {
-            return;
+        if (!$this->canAccess($post_id)) {
+            $this->handleUnauthorized($post_id);
+        }
+    }
+
+    public function hideRestrictedContent($required, $post) {
+        return $required || ($post && !$this->canAccess($post->ID));
+    }
+
+    /**
+     * No password opens a restricted post: the form would only mislead.
+     */
+    public function removePasswordForm($form, $post) {
+        return $post && !$this->canAccess($post->ID) ? '' : $form;
+    }
+
+    /**
+     * YOOtheme reads the teaser straight from post_content.
+     */
+    public function hideTeaser($teaser, $post) {
+        return $this->canAccess($post->ID) ? $teaser : '';
+    }
+
+    /**
+     * Leaves restricted posts out of the search, or their text could be guessed word by word.
+     */
+    public function excludeFromSearch($search) {
+        global $wpdb;
+
+        if (!$search || (is_admin() && !wp_doing_ajax())) {
+            return $search;
         }
 
+        $ids = $wpdb->get_col("SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = 'ri_required_roles' AND meta_value NOT IN ('', 'a:0:{}')");
+        update_meta_cache('post', $ids);
+        $hidden = array_filter($ids, fn($id) => !$this->canAccess((int) $id));
+
+        return $hidden ? "$search AND {$wpdb->posts}.ID NOT IN (" . implode(',', $hidden) . ')' : $search;
+    }
+
+    /**
+     * Public post, administrator, or a user with one of the required roles.
+     */
+    private function canAccess(int $post_id): bool {
         $required_roles = $this->getRequiredRoles($post_id);
-        if (empty($required_roles)) {
-            return; // Pagina pubblica
-        }
 
-        // Admin può sempre vedere tutto
-        if (current_user_can('manage_options')) {
-            return;
-        }
-
-        // Utente non loggato → azione predefinita
-        if (!is_user_logged_in()) {
-            $this->handleUnauthorized($post_id);
-            return;
-        }
-
-        // Verifica se l'utente ha almeno uno dei ruoli richiesti
-        $user = wp_get_current_user();
-        $has_role = !empty(array_intersect($user->roles, $required_roles));
-
-        if (!$has_role) {
-            $this->handleUnauthorized($post_id);
-        }
+        return empty($required_roles)
+            || current_user_can('manage_options')
+            || array_intersect(wp_get_current_user()->roles, $required_roles);
     }
 
     /**

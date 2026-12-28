@@ -35,6 +35,9 @@ class AcfIntegration {
         add_filter('acf/prepare_field/key=field_ri_token_status', [$this, 'makeFieldReadonly']);
         add_filter('acf/prepare_field/key=field_ri_last_sync', [$this, 'makeFieldReadonly']);
 
+        // Read-only is only in the form: ACF would still save a posted value
+        add_filter('acf/pre_update_value', [$this, 'preventUpdate'], 10, 4);
+
         // Carica i valori dal meta esistente per i campi derivati
         add_filter('acf/load_value/key=field_ri_profilo', [$this, 'loadProfilo'], 10, 3);
         add_filter('acf/load_value/key=field_ri_ruoli_identity', [$this, 'loadRuoli'], 10, 3);
@@ -229,6 +232,13 @@ class AcfIntegration {
         $field['readonly'] = 1;
         $field['disabled'] = 1;
         return $field;
+    }
+
+    /**
+     * Any non-null result makes ACF skip the save.
+     */
+    public function preventUpdate($check, $value, $post_id, $field) {
+        return ($field['parent'] ?? '') === 'group_ri_identity' ? false : $check;
     }
 
     /**

@@ -4,7 +4,7 @@ Tags: oidc, openid-connect, identity, sso, login
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8.7
+Stable tag: 1.8.8
 License: GPLv2 or later
 
 Integrazione OIDC con GruppoRaffaello.Identity — login, profilo utente, ruoli e claim configurabili.
@@ -85,6 +85,11 @@ Esempio pagina login:
 * `ri_user_synced` (action) — Chiamato dopo la sincronizzazione dell'utente. Parametri: `$user_id`, `$userinfo`, `$tokens`
 
 == Changelog ==
+
+= 1.8.8 =
+* I campi di Identity nel profilo utente sono di sola lettura anche al salvataggio.
+* I contenuti riservati a un ruolo seguono la stessa regola di accesso in tutto il sito, non solo nella loro pagina.
+* Chi non ha il ruolo richiesto non trova più i contenuti riservati nella ricerca del sito.
 
 = 1.8.7 =
 * "Dettagli account" riconosce un altro utente anche quando Identity deve prima chiedergli qualcosa, come la conferma della scuola: la domanda viene ripetuta con le pagine di Identity invece di lasciare aperta la sessione di prima.
