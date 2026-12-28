@@ -18,7 +18,7 @@ class Upgrade {
     private const REALIGN_BATCH = 200;
     private const REALIGN_SECONDS = 20;
 
-    private const ROLES = [
+    public const ROLES = [
         'studente'       => 'Studente',
         'docente'        => 'Docente',
         'concessionario' => 'Concessionario',

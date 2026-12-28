@@ -52,8 +52,10 @@ class OidcClient {
         add_action('wp_ajax_ri_account', [$this, 'handleAccountRedirect']);
         add_action('wp_ajax_nopriv_ri_account', [$this, 'handleAccountRedirect']);
 
-        // Token refresh automatico ad ogni page load per utenti loggati
-        add_action('wp_loaded', [$this, 'ensureTokensFresh']);
+        // Token refresh automatico per utenti loggati. Page views only: wc-ajax, wc-api and REST requests
+        // end before this priority, and a forced logout there would lose an order or a payment.
+        add_action('template_redirect', [$this, 'ensureTokensFresh'], 1);
+        add_action('admin_init', [$this, 'ensureTokensFresh']);
 
         // Sovrascrive l'avatar Gravatar con quello dal server Identity
         add_filter('get_avatar_url', [$this, 'filterAvatarUrl'], 10, 3);
@@ -78,9 +80,12 @@ class OidcClient {
      *
      * Con l'endpoint proxy invece: URL statico (safe-to-cache), PHP gira al click
      * (mai cachato, è admin-ajax), state e cookie nascono insieme.
+     *
+     * @param string $return_to Pagina del sito a cui tornare (default: l'impostazione "Dopo il login").
      */
-    public function getAuthorizationUrl(): string {
-        return admin_url('admin-ajax.php?action=ri_start_login');
+    public function getAuthorizationUrl(string $return_to = ''): string {
+        $url = admin_url('admin-ajax.php?action=ri_start_login');
+        return $return_to === '' ? $url : add_query_arg('return_to', rawurlencode($return_to), $url);
     }
 
     /**
@@ -88,12 +93,14 @@ class OidcClient {
      * browser to Identity. No nonce: the id_token is never read, the profile comes from userinfo.
      */
     public function handleStartLogin(): void {
+        $return_to = wp_validate_redirect(esc_url_raw(wp_unslash($_GET['return_to'] ?? '')));
+
         $params = [
             'response_type' => 'code',
             'client_id'     => $this->settings->get('client_id'),
             'redirect_uri'  => $this->settings->getCallbackUrl(),
             'scope'         => $this->settings->getScopes(),
-            'state'         => ri_start_oidc_request('login'),
+            'state'         => ri_start_oidc_request('login', $return_to),
         ];
 
         $url = $this->settings->getAuthorizationEndpoint() . '?' . http_build_query($params);
@@ -212,6 +219,9 @@ class OidcClient {
             'has_state' => isset($_GET['state']),
             'has_error' => isset($_GET['error']),
         ]);
+
+        // admin-ajax would print the bare text of the errors below, with no way back to the login.
+        add_filter('wp_die_ajax_handler', fn() => [$this, 'dieWithLoginLink']);
 
         // The request this browser started, taken back with its state. Without it nothing in
         // the callback is acted on, errors included: no code is exchanged for a request that is
@@ -358,7 +368,7 @@ class OidcClient {
          * @param string   $redirect URL di redirect.
          * @param \WP_User $user     Utente WordPress appena loggato.
          */
-        $redirect = apply_filters('ri_login_redirect', $this->settings->get('login_redirect', home_url('/')), $user_data);
+        $redirect = apply_filters('ri_login_redirect', $request['return_to'] ?? $this->settings->get('login_redirect', home_url('/')), $user_data);
 
         do_action('ri_user_logged_in', $user_data, $tokens, $userinfo);
 
@@ -394,8 +404,15 @@ class OidcClient {
         wp_die(
             'La richiesta di accesso non è partita da questo browser o è scaduta.',
             'Accesso non completato',
-            ['response' => 403, 'link_url' => $this->getAuthorizationUrl(), 'link_text' => 'Accedi di nuovo']
+            ['response' => 403]
         );
+    }
+
+    public function dieWithLoginLink($message, $title = '', $args = []): void {
+        _default_wp_die_handler($message, $title, wp_parse_args($args, [
+            'link_url'  => $this->getAuthorizationUrl(),
+            'link_text' => 'Accedi di nuovo',
+        ]));
     }
 
     /**
@@ -659,7 +676,8 @@ class OidcClient {
                 return new \WP_Error('creation_denied', 'La creazione di questo utente non è consentita.');
             }
 
-            $username = sanitize_user(explode('@', $email)[0]);
+            // As strict and as short as wp_insert_user wants it, or username_exists would check another name.
+            $username = mb_substr(sanitize_user(explode('@', $email)[0], true), 0, 50);
             $base_username = $username;
             $counter = 1;
             while (username_exists($username)) {
@@ -982,7 +1000,7 @@ class OidcClient {
     }
 
     /**
-     * Ad ogni page load: se l'access token è scaduto lo rinnova; inoltre, anche con access
+     * Ad ogni pagina, tranne quelle del checkout: se l'access token è scaduto lo rinnova; inoltre, anche con access
      * token ancora valido, forza periodicamente (intervallo "Ricontrollo sessione" nelle
      * impostazioni) un refresh per
      * rivalidare la sessione lato Identity. Così un logout fatto direttamente su Identity —
@@ -994,7 +1012,8 @@ class OidcClient {
      * sloggare l'utente per un blip e non bloccare ogni richiesta con chiamate lente.
      */
     public function ensureTokensFresh(): void {
-        if (!is_user_logged_in()) {
+        // Nobody is signed out while paying: the next page checks.
+        if (!is_user_logged_in() || wp_doing_ajax() || (function_exists('is_checkout') && is_checkout())) {
             return;
         }
 
@@ -1053,6 +1072,14 @@ class OidcClient {
 
         if (is_wp_error($result)) {
             if ($result->get_error_code() === 'invalid_grant') {
+                // After a failed attempt the token may have been spent by an answer that never arrived:
+                // it no longer tells whether the user signed out of Identity. The WP session stays.
+                if (!empty($retry_after)) {
+                    Logger::warning('session_unverifiable', "Refresh token speso da un tentativo fallito per utente #$user_id — sessione mantenuta");
+                    $this->clearTokens($user_id);
+                    return;
+                }
+
                 // Refresh token revocato/scaduto (tipicamente: logout su Identity).
                 Logger::info('session_revoked', "Refresh token non più valido per utente #$user_id (invalid_grant) — logout WP", [
                     'user_id' => $user_id,

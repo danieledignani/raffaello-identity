@@ -73,26 +73,27 @@ class Frontend {
             return;
         }
 
-        // Redirect della pagina My Account (quando non loggato) al login Identity
-        add_action('template_redirect', [$this, 'redirectWcMyAccount']);
+        // My Account e checkout (quando non loggato) portano al login Identity
+        add_action('template_redirect', [$this, 'redirectToLogin']);
 
-        // Nasconde form login/registrazione di WooCommerce
-        add_filter('woocommerce_login_form_start', [$this, 'replaceWcLoginForm']);
-        add_filter('woocommerce_registration_form_start', [$this, 'replaceWcRegistrationForm']);
+        // Customers register and sign in on Identity only. The shop's settings are overridden, not
+        // changed: they come back as they were when the plugin is deactivated.
+        foreach ([
+            'woocommerce_enable_myaccount_registration',
+            'woocommerce_enable_signup_and_login_from_checkout',
+            'woocommerce_enable_checkout_login_reminder',
+        ] as $option) {
+            add_filter("pre_option_$option", static fn() => 'no');
+        }
+        add_filter('wp_authenticate_user', [$this, 'refuseCustomerPassword']);
 
-        // Disabilita la registrazione WooCommerce nativa
-        add_filter('woocommerce_registration_enabled', '__return_false');
-
-        // Sovrascrive il link "Il mio account" nel menu WooCommerce
-        add_filter('woocommerce_login_redirect', [$this, 'wcLoginRedirect'], 10, 2);
+        // Shop managers may edit a customer only when all the customer's roles are in this list.
+        add_filter('woocommerce_shop_manager_editable_roles', static fn(array $roles) => array_merge($roles, array_keys(Upgrade::ROLES)));
 
         // For Identity users logout and account details belong to Identity.
         add_filter('woocommerce_get_endpoint_url', [$this, 'filterWcEndpointUrl'], 10, 2);
         // Before WooCommerce, which handles both endpoints on template_redirect at priority 10.
         add_action('template_redirect', [$this, 'redirectWcAccountEndpoints'], 5);
-
-        // Intercetta il checkout per utenti non loggati
-        add_filter('woocommerce_checkout_must_be_logged_in_message', [$this, 'wcCheckoutLoginMessage']);
 
         // Nav menu: mostra nome utente o link login
         add_filter('wp_nav_menu_items', [$this, 'addUserMenuItemToNav'], 10, 2);
@@ -520,69 +521,53 @@ class Frontend {
     // =========================================================================
 
     /**
-     * Sends visitors who are not signed in from My Account to the Identity login. The order
-     * withdrawal form (WooCommerce 11.1+, endpoint key 'order-withdrawal') stays public.
+     * Sends visitors who are not signed in from My Account and from the checkout to the Identity
+     * login, which brings them back to the same page. The order withdrawal form (WooCommerce 11.1+,
+     * endpoint key 'order-withdrawal') stays public.
      */
-    public function redirectWcMyAccount(): void {
+    public function redirectToLogin(): void {
         if (is_user_logged_in()) {
             return;
         }
 
-        if (!function_exists('is_account_page')) {
+        $endpoint = WC()->query->get_current_endpoint();
+        if ($endpoint === 'order-withdrawal') {
             return;
         }
 
-        if (WC()->query->get_current_endpoint() === 'order-withdrawal') {
-            return;
-        }
+        if (is_account_page() || (is_checkout() && $this->checkoutNeedsLogin($endpoint))) {
+            // Coming back to these two would sign the customer out, or ask for the old password.
+            $return_to = in_array($endpoint, ['customer-logout', 'lost-password'], true) ? '' : home_url(add_query_arg([]));
 
-        if (is_account_page()) {
-            Logger::info('wc_redirect_login', 'Utente non loggato su My Account, redirect a Identity');
-            wp_redirect($this->oidc->getAuthorizationUrl());
+            Logger::info('wc_redirect_login', 'Utente non loggato su My Account o checkout, redirect a Identity');
+            wp_redirect($this->oidc->getAuthorizationUrl($return_to));
             exit;
         }
     }
 
-    /**
-     * Sostituisce il form login WooCommerce con il pulsante Identity.
-     */
-    public function replaceWcLoginForm(): string {
-        $url = esc_url($this->oidc->getAuthorizationUrl());
-        $text = esc_html($this->settings->get('login_button_text', 'Accedi con Raffaello'));
-
-        return sprintf(
-            '<div class="ri-wc-login-override">
-                <p>Per accedere, utilizza il tuo account Raffaello.</p>
-                <p><a href="%s" class="button ri-login-btn ri-login-btn-primary">%s</a></p>
-            </div>',
-            $url,
-            $text
-        );
-    }
-
-    /**
-     * Nasconde il form di registrazione WooCommerce.
-     */
-    public function replaceWcRegistrationForm(): string {
-        $register_url = esc_url($this->settings->getIssuer() . '/Account/Register');
-
-        return sprintf(
-            '<div class="ri-wc-register-override">
-                <p>Per registrarti, crea un account sul portale Raffaello.</p>
-                <p><a href="%s" class="button" target="_blank">Registrati su Raffaello</a></p>
-            </div>',
-            $register_url
-        );
-    }
-
-    /**
-     * Redirect dopo login WooCommerce.
-     */
-    public function wcLoginRedirect(string $redirect, \WP_User $user): string {
-        if (function_exists('wc_get_page_permalink')) {
-            return wc_get_page_permalink('myaccount');
+    private function checkoutNeedsLogin(string $endpoint): bool {
+        // An order without a customer is paid and viewed through its link alone, as WooCommerce does.
+        if ($endpoint === 'order-pay' || $endpoint === 'order-received') {
+            $order = wc_get_order(absint(get_query_var($endpoint)));
+            return $order instanceof \WC_Order && $order->get_customer_id() > 0;
         }
-        return $redirect;
+
+        return WC()->checkout()->is_registration_required() && !WC()->cart->is_empty();
+    }
+
+    /**
+     * A customer's old shop password would keep working after a change on Identity. Staff keep
+     * their local login. The Identity login does not pass through here.
+     */
+    public function refuseCustomerPassword($user) {
+        if ($user instanceof \WP_User && !user_can($user, 'edit_posts')) {
+            return new \WP_Error('ri_identity_only', sprintf(
+                'I clienti accedono con l\'account Raffaello: <a href="%s">vai all\'accesso</a>.',
+                esc_url($this->oidc->getAuthorizationUrl())
+            ));
+        }
+
+        return $user;
     }
 
     /**
@@ -627,20 +612,6 @@ class Frontend {
 
     private function isIdentityUser(): bool {
         return is_user_logged_in() && get_user_meta(get_current_user_id(), 'ri_oidc_sub', true) !== '';
-    }
-
-    /**
-     * Messaggio personalizzato al checkout per utenti non loggati.
-     */
-    public function wcCheckoutLoginMessage(): string {
-        $url = esc_url($this->oidc->getAuthorizationUrl());
-        $text = esc_html($this->settings->get('login_button_text', 'Accedi con Raffaello'));
-
-        return sprintf(
-            'Devi effettuare l\'accesso per completare l\'ordine. <a href="%s" class="button ri-login-btn-primary">%s</a>',
-            $url,
-            $text
-        );
     }
 
     /**

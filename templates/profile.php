@@ -94,7 +94,7 @@ $sostegno = !empty($userinfo['sostegno']) && filter_var($userinfo['sostegno'], F
         </div>
 
         <div class="ri-profile-footer">
-            <a href="<?php echo esc_url($this->settings->getIssuer() . '/Account/Manage'); ?>"
+            <a href="<?php echo esc_url($this->settings->getAccountUrl()); ?>"
                class="ri-btn ri-btn-secondary" target="_blank">
                 Modifica profilo su Raffaello
             </a>

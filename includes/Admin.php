@@ -22,6 +22,7 @@ class Admin {
         add_action('admin_enqueue_scripts', [$this, 'enqueueAssets']);
         add_action('wp_ajax_ri_test_connection', [$this, 'handleTestConnection']);
         add_action('wp_ajax_ri_dismiss_acf_notice', [$this, 'handleDismissAcfNotice']);
+        add_action('admin_notices', [$this, 'maybeShowAutomateWooTabNotice']);
     }
 
     public function addMenuPage(): void {
@@ -235,6 +236,31 @@ class Admin {
         check_ajax_referer('ri_dismiss_acf_notice');
         update_user_meta(get_current_user_id(), 'ri_acf_notice_dismissed', 1);
         wp_send_json_success();
+    }
+
+    /**
+     * AutomateWoo's account tab collects a marketing opt-in of its own, while the consents belong to
+     * Identity. Shown to whoever can change the setting, until it is off.
+     */
+    public function maybeShowAutomateWooTabNotice(): void {
+        if (!current_user_can('manage_woocommerce')
+            || !is_callable(['AutomateWoo\Options', 'communication_account_tab_enabled'])
+            || !\AutomateWoo\Options::communication_account_tab_enabled()) {
+            return;
+        }
+        ?>
+        <div class="notice notice-warning">
+            <p>
+                <strong>Raffaello Identity:</strong>
+                nel profilo WooCommerce la scheda «Comunicazione» di AutomateWoo raccoglie un consenso marketing
+                separato, mentre i consensi degli utenti li gestisce Raffaello Identity. Disattivala togliendo la
+                spunta da «Abilita la scheda dell'account» nelle impostazioni generali di AutomateWoo.
+            </p>
+            <p>
+                <a href="<?php echo esc_url(admin_url('admin.php?page=automatewoo-settings&tab=general')); ?>" class="button">Apri le impostazioni di AutomateWoo</a>
+            </p>
+        </div>
+        <?php
     }
 
     public function handleTestConnection(): void {
@@ -618,10 +644,10 @@ class Admin {
             'note'   => 'Assicurati che questo URL sia registrato come redirect_uri nel client sul server Identity.',
         ];
 
-        $oidc_users = get_users(['meta_key' => 'ri_oidc_sub', 'count_total' => true, 'number' => 0]);
+        $oidc_users = new \WP_User_Query(['meta_key' => 'ri_oidc_sub', 'fields' => 'ID', 'number' => 1]);
         $checks['oidc_users'] = [
             'label'  => 'Utenti OIDC collegati',
-            'value'  => count($oidc_users),
+            'value'  => $oidc_users->get_total(),
             'ok'     => true,
         ];
 

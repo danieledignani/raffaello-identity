@@ -4,7 +4,7 @@ Tags: oidc, openid-connect, identity, sso, login
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8.1
+Stable tag: 1.8.4
 License: GPLv2 or later
 
 Integrazione OIDC con GruppoRaffaello.Identity — login, profilo utente, ruoli e claim configurabili.
@@ -85,6 +85,23 @@ Esempio pagina login:
 * `ri_user_synced` (action) — Chiamato dopo la sincronizzazione dell'utente. Parametri: `$user_id`, `$userinfo`, `$tokens`
 
 == Changelog ==
+
+= 1.8.4 =
+* Checkout WooCommerce: chi non è loggato va al login Identity e torna alla stessa pagina con il suo carrello; prima il messaggio di WooCommerce mostrava il link come testo. Vale anche per "Il mio account" e per i link di pagamento di un ordine; gli ordini senza cliente restano accessibili senza login.
+* Con "Sostituisci login WooCommerce" attivo la registrazione e il login di WooCommerce sono spenti anche al checkout e i clienti non entrano più con la password del sito; chi ha `edit_posts` continua a usare wp-login.php. Le impostazioni salvate non cambiano: spegnendo l'opzione o il plugin tornano come prima.
+* Il controllo della sessione gira solo sul caricamento di una pagina, mai su pagamenti, REST, ajax o checkout: una sessione chiusa su Identity non interrompe più un ordine.
+* Un rinnovo rimasto a metà per un errore di rete non fa più uscire l'utente.
+* Gli errori di accesso mostrano una pagina con il link per riprovare, non più una riga di testo.
+* Nuovi utenti: lo username segue le regole di WordPress; un indirizzo con "+" o un apostrofo dava errore al primo accesso.
+* I gestori del negozio possono ancora modificare i clienti che hanno ricevuto un ruolo dal plugin.
+* Avviso in amministrazione quando la scheda "Comunicazione" di AutomateWoo è attiva.
+* Log: fino a 20.000 eventi invece di 500.
+
+= 1.8.3 =
+* La pagina di recesso di WooCommerce resta accessibile senza login.
+
+= 1.8.2 =
+* Il login non fa ripubblicare a Mailchimp for WooCommerce l'iscrizione e i consensi del negozio.
 
 = 1.8.1 =
 * Fix: "Verifica state CSRF fallita" dopo un login riuscito (Indietro, refresh o doppio invio sul callback) e con due schede di login aperte. Ogni richiesta di autorizzazione ha ora il suo cookie (legato al browser, 30 minuti, solo per admin-ajax) al posto dell'unico state nella sessione PHP; il plugin non apre più sessioni PHP, quindi spariscono PHPSESSID e gli header anti-cache su ogni pagina. Un callback ripetuto dopo l'accesso porta alla pagina post-login; senza accesso mostra il link per riprovare.

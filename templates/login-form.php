@@ -25,7 +25,7 @@ $button_text = esc_html($this->settings->get('login_button_text', 'Accedi con Ra
         </div>
 
         <div class="ri-login-footer">
-            <p>Non hai un account? <a href="<?php echo esc_url($this->settings->getIssuer() . '/Account/Register'); ?>">Registrati</a></p>
+            <p>Non hai un account? <a href="<?php echo esc_url($this->settings->getIssuer() . '/Identity/Account/Register'); ?>">Registrati</a></p>
         </div>
     </div>
 </div>

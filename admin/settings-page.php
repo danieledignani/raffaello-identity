@@ -284,8 +284,9 @@ function ri_locked_notice(string $option_key, array $ri_constants): void {
                             Nasconde i form login/registrazione di WooCommerce e reindirizza a Identity
                         </label>
                         <p class="description">
-                            La pagina "Il mio account" di WooCommerce (quando non loggati) farà redirect
-                            diretto al login Identity. Il form di registrazione WooCommerce viene disabilitato.
+                            Chi non è loggato e apre "Il mio account" o il checkout va al login Identity e poi torna
+                            alla stessa pagina. Registrazione e password del negozio non valgono più per i clienti; lo
+                            staff continua a entrare da wp-login.php.
                         </p>
                     </td>
                 </tr>

@@ -12,7 +12,7 @@ if (!defined('ABSPATH')) {
  */
 class Logger {
     const TABLE_NAME = 'ri_logs';
-    const MAX_ENTRIES = 500;
+    const MAX_ENTRIES = 20000;
 
     const LEVEL_DEBUG = 'DEBUG';
     const LEVEL_INFO = 'INFO';
@@ -76,8 +76,10 @@ class Logger {
             'ip_address' => self::getClientIp(),
         ]);
 
-        // Pulizia automatica: mantieni solo le ultime N entry
-        self::pruneOldEntries();
+        // Pulizia automatica, ogni cento righe circa: mantieni solo le ultime N entry
+        if (random_int(1, 100) === 1) {
+            self::pruneOldEntries();
+        }
     }
 
     public static function debug(string $event, string $message, array $context = []): void {

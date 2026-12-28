@@ -423,18 +423,6 @@
     color: #ffffff !important;
 }
 
-/* WooCommerce override */
-.ri-wc-login-override,
-.ri-wc-register-override {
-    text-align: center;
-    padding: 30px 20px;
-}
-
-.ri-wc-login-override p,
-.ri-wc-register-override p {
-    margin: 10px 0;
-}
-
 /* Nasconde voci di menu segnate come placeholder non applicabili allo stato
    di login corrente (es. #ri-logout per utenti anonimi, #ri-login per utenti
    loggati). Usato dal fallback nav_menu_link_attributes quando il walker del
