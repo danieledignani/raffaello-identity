@@ -4,7 +4,7 @@ Tags: oidc, openid-connect, identity, sso, login
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8.9
+Stable tag: 1.8.10
 License: GPLv2 or later
 
 Integrazione OIDC con GruppoRaffaello.Identity — login, profilo utente, ruoli e claim configurabili.
@@ -85,6 +85,9 @@ Esempio pagina login:
 * `ri_user_synced` (action) — Chiamato dopo la sincronizzazione dell'utente. Parametri: `$user_id`, `$userinfo`, `$tokens`
 
 == Changelog ==
+
+= 1.8.10 =
+* I token di accesso non compaiono più nel registro attività (per esempio WP Activity Log) né nei dati dei clienti dell'API REST e dei webhook di WooCommerce. Con l'aggiornamento i token già salvati vengono spostati senza scollegare nessuno; le voci già registrate restano nel registro.
 
 = 1.8.9 =
 * Gli errori di accesso sono spiegati con una frase in italiano, sempre con il link per riprovare: email da confermare, autorizzazione rifiutata, richiesta scaduta o problema temporaneo. Codici e descrizioni tecniche di Identity e di WordPress restano solo nel log.

@@ -76,9 +76,31 @@ class Upgrade {
             self::scheduleRealign();
         }
 
+        if (version_compare($from, '1.8.10', '<')) {
+            self::protectSessionMeta();
+        }
+
         update_option(self::VERSION_OPTION, RI_VERSION);
 
         Logger::info('db_upgraded', "Database del plugin aggiornato da " . ($from ?: 'nessuna versione') . " a " . RI_VERSION);
+    }
+
+    /**
+     * Adds the leading underscore to the session meta saved without it. Directly in the database:
+     * meta hooks would let activity logs record the tokens once more. Nobody is signed out.
+     */
+    private static function protectSessionMeta(): void {
+        global $wpdb;
+
+        $old = array_map(function ($key) { return substr($key, 1); }, OidcClient::SESSION_META);
+        $in = "'" . implode("', '", $old) . "'";
+
+        $users = $wpdb->get_col("SELECT DISTINCT user_id FROM {$wpdb->usermeta} WHERE meta_key IN ($in)");
+        $wpdb->query("UPDATE {$wpdb->usermeta} SET meta_key = CONCAT('_', meta_key) WHERE meta_key IN ($in)");
+
+        foreach ($users as $user_id) {
+            wp_cache_delete((int) $user_id, 'user_meta');
+        }
     }
 
     /**

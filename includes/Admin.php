@@ -583,7 +583,7 @@ class Admin {
         $token_refused = $status === 401;
 
         $user_id = get_current_user_id();
-        $access_token = get_user_meta($user_id, 'ri_access_token', true);
+        $access_token = get_user_meta($user_id, '_ri_access_token', true);
         $userinfo_data = null;
 
         if (!empty($access_token)) {

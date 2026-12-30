@@ -282,7 +282,7 @@ class AcfIntegration {
         if (!$user_id) {
             return $value;
         }
-        $expires_at = (int) get_user_meta($user_id, 'ri_token_expires_at', true);
+        $expires_at = (int) get_user_meta($user_id, '_ri_token_expires_at', true);
         if (empty($expires_at)) {
             return 'Nessun token';
         }
@@ -309,7 +309,7 @@ class AcfIntegration {
         }
 
         // Fallback: data scadenza token meno la durata (approssimativo)
-        $expires_at = (int) get_user_meta($user_id, 'ri_token_expires_at', true);
+        $expires_at = (int) get_user_meta($user_id, '_ri_token_expires_at', true);
         if (!empty($expires_at)) {
             return wp_date('Y-m-d H:i:s', $expires_at - 3600); // Approssimazione (1h token)
         }

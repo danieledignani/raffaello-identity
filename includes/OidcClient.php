@@ -24,6 +24,19 @@ class OidcClient {
         'invalid_grant'   => 'La richiesta di accesso è scaduta prima di essere completata.',
     ];
 
+    /**
+     * User meta of the Identity session. The leading underscore makes them protected: activity logs
+     * skip them, so token values are not written to a log.
+     */
+    public const SESSION_META = [
+        '_ri_access_token',
+        '_ri_refresh_token',
+        '_ri_token_expires_at',
+        '_ri_refresh_expires_at',
+        '_ri_next_check',
+        '_ri_refresh_retry_after',
+    ];
+
     private Settings $settings;
 
     public function __construct(Settings $settings) {
@@ -73,6 +86,8 @@ class OidcClient {
         add_filter('logout_url', [$this, 'filterLogoutUrl'], 10, 2);
 
         add_action('delete_user', [$this, 'deleteAvatar']);
+
+        add_filter('woocommerce_data_store_wp_user_read_meta', [$this, 'hideSessionMeta']);
     }
 
     /**
@@ -1057,45 +1072,46 @@ class OidcClient {
     }
 
     /**
-     * Salva i token e le scadenze nei user_meta.
+     * Saves the tokens and their expiry times.
      */
     private function saveTokens(int $user_id, array $tokens): void {
-        update_user_meta($user_id, 'ri_access_token', $tokens['access_token']);
+        update_user_meta($user_id, '_ri_access_token', $tokens['access_token']);
 
         if (!empty($tokens['refresh_token'])) {
-            update_user_meta($user_id, 'ri_refresh_token', $tokens['refresh_token']);
+            update_user_meta($user_id, '_ri_refresh_token', $tokens['refresh_token']);
         }
 
-        // Salva il timestamp di scadenza dell'access token
         if (!empty($tokens['expires_in'])) {
-            $expires_at = time() + (int) $tokens['expires_in'];
-            update_user_meta($user_id, 'ri_token_expires_at', $expires_at);
+            update_user_meta($user_id, '_ri_token_expires_at', time() + (int) $tokens['expires_in']);
         }
 
-        // Salva il timestamp di scadenza del refresh token (se fornito dal server)
         if (!empty($tokens['refresh_expires_in'])) {
-            $refresh_expires_at = time() + (int) $tokens['refresh_expires_in'];
-            update_user_meta($user_id, 'ri_refresh_expires_at', $refresh_expires_at);
+            update_user_meta($user_id, '_ri_refresh_expires_at', time() + (int) $tokens['refresh_expires_in']);
         }
 
-        // Prossima rivalidazione forzata della sessione (vedi ensureTokensFresh).
-        update_user_meta($user_id, 'ri_next_check', time() + $this->settings->getSessionRecheckSeconds());
+        // Next forced check of the Identity session (see ensureTokensFresh).
+        update_user_meta($user_id, '_ri_next_check', time() + $this->settings->getSessionRecheckSeconds());
     }
 
     /**
-     * Rimuove dai user_meta tutti i token OIDC e i marcatori di sessione.
-     * Chiamata ad ogni logout: evita che refresh/access/id token restino spendibili
-     * nel DB dopo che l'utente è uscito.
+     * Removes tokens and session markers at every sign-out: nothing spendable stays in the database.
      */
     private function clearTokens(int $user_id): void {
-        delete_user_meta($user_id, 'ri_access_token');
-        delete_user_meta($user_id, 'ri_refresh_token');
+        foreach (self::SESSION_META as $key) {
+            delete_user_meta($user_id, $key);
+        }
         delete_user_meta($user_id, 'ri_id_token'); // saved before 1.8.0
-        delete_user_meta($user_id, 'ri_token_expires_at');
-        delete_user_meta($user_id, 'ri_refresh_expires_at');
-        delete_user_meta($user_id, 'ri_next_check');
-        delete_user_meta($user_id, 'ri_refresh_retry_after');
         delete_transient('ri_refreshing_' . $user_id);
+    }
+
+    /**
+     * WooCommerce returns every user meta of a customer, protected ones included, in its REST API
+     * and webhooks: the session meta stay out.
+     */
+    public function hideSessionMeta(array $meta_data): array {
+        return array_filter($meta_data, function ($meta) {
+            return !in_array($meta->meta_key, self::SESSION_META, true);
+        });
     }
 
     /**
@@ -1125,8 +1141,8 @@ class OidcClient {
         }
 
         $now = time();
-        $expires_at = (int) get_user_meta($user_id, 'ri_token_expires_at', true);
-        $next_check = (int) get_user_meta($user_id, 'ri_next_check', true);
+        $expires_at = (int) get_user_meta($user_id, '_ri_token_expires_at', true);
+        $next_check = (int) get_user_meta($user_id, '_ri_next_check', true);
 
         $access_expired = !empty($expires_at) && $now >= $expires_at;
         $recheck_due    = !empty($next_check) && $now >= $next_check;
@@ -1138,12 +1154,12 @@ class OidcClient {
 
         // Backoff: dopo un errore transitorio non ritentiamo la chiamata bloccante
         // ad ogni page load (eviterebbe di saturare i worker se Identity è lento).
-        $retry_after = (int) get_user_meta($user_id, 'ri_refresh_retry_after', true);
+        $retry_after = (int) get_user_meta($user_id, '_ri_refresh_retry_after', true);
         if (!empty($retry_after) && $now < $retry_after) {
             return;
         }
 
-        $refresh_token = get_user_meta($user_id, 'ri_refresh_token', true);
+        $refresh_token = get_user_meta($user_id, '_ri_refresh_token', true);
         if (empty($refresh_token)) {
             // Access token scaduto e nessun refresh token: sessione non rinnovabile.
             if ($access_expired) {
@@ -1189,22 +1205,22 @@ class OidcClient {
             }
 
             // Errore transitorio (rete/Identity down): mantieni la sessione e applica backoff.
-            update_user_meta($user_id, 'ri_refresh_retry_after', $now + self::REFRESH_RETRY_BACKOFF_SECONDS);
+            update_user_meta($user_id, '_ri_refresh_retry_after', $now + self::REFRESH_RETRY_BACKOFF_SECONDS);
             Logger::warning('auto_refresh_failed', "Refresh automatico fallito per utente #$user_id — sessione mantenuta, riprova tra " . self::REFRESH_RETRY_BACKOFF_SECONDS . "s", [
                 'error' => $result->get_error_message(),
             ]);
             return;
         }
 
-        // Successo: azzera l'eventuale backoff (saveTokens ha già aggiornato ri_next_check).
-        delete_user_meta($user_id, 'ri_refresh_retry_after');
+        // Success: clear any backoff.
+        delete_user_meta($user_id, '_ri_refresh_retry_after');
     }
 
     /**
      * Rinnova l'access token usando il refresh token.
      */
     public function refreshToken(int $user_id) {
-        $refresh_token = get_user_meta($user_id, 'ri_refresh_token', true);
+        $refresh_token = get_user_meta($user_id, '_ri_refresh_token', true);
         if (empty($refresh_token)) {
             Logger::warning('refresh_no_token', "Nessun refresh token per utente #$user_id");
             return new \WP_Error('no_refresh_token', 'Nessun refresh token disponibile.');
